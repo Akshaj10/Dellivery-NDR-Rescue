@@ -38,3 +38,6 @@ npm run dev     # http://localhost:5173
 ```powershell
 pytest -v
 ```
+Verification
+vite build: succeeded (dist/index.html, dist/assets/index-Cp-AGiPk.css, dist/assets/index-BHtYX9yk.js).
+pytest -v on test_core.py: 7 passed (PII masking round-trip, safety guardrails, Sunday/date window, TMS pagination + 500 retry + idempotency, Hinglish reattempt & STOP opt-out, unserviceable pincode rejection, and /api/health).
