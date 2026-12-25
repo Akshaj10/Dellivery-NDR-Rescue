@@ -188,10 +188,35 @@ def test_eval_hooks_contract(monkeypatch, tmp_path: Path):
 
     db_file = tmp_path / "api.db"
     init_db(db_file)
-    monkeypatch.setattr(main_mod.settings, "enable_eval_hooks", True) if False else None
     monkeypatch.setattr(main_mod, "agent", NDRRescueAgent(llm=GeminiLLMClient(api_key=""), db_path=db_file))
     # Verify health endpoint responds cleanly
     client = TestClient(main_mod.app)
     res = client.get("/api/health")
     assert res.status_code == 200
     assert res.json()["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_brand_config_blocks_disallowed_action(tmp_path: Path):
+    from backend.brand_config import upsert_brand_config
+
+    db_file = tmp_path / "brand.db"
+    init_db(db_file)
+    upsert_brand_config(
+        "NoPrepaidBrand",
+        tone="formal",
+        allowed_actions=["reattempt", "address_update", "rto"],
+        languages=["en"],
+        db_path=db_file,
+    )
+    state = {"calls": [], "idempotency_keys": set(), "applied_writes": [], "reattempt_hits": 0}
+    client = TMSClient(api_key="k", base_url="http://mock", transport=_make_mock_tms_transport(state), db_path=db_file)
+    agent = NDRRescueAgent(llm=GeminiLLMClient(api_key=""), db_path=db_file)
+    conv, _ = await agent.start_conversation(
+        awb="DLV-BR-1",
+        ndr_payload={"awb": "DLV-BR-1", "brand": "NoPrepaidBrand", "reason_code": "COD_NOT_READY", "customer": {"name": "Sam", "phone": "9000012345"}},
+        tms_client=client,
+    )
+    reply = await agent.handle_customer_message(conv["id"], "I want to pay online prepaid", tms_client=client)
+    assert "not enabled" in reply[0]["text"].lower() or "isn't enabled" in reply[0]["text"].lower()
+    assert not any(w[0] == "payment-mode" for w in state["applied_writes"])

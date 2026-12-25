@@ -134,6 +134,14 @@ def init_db(db_path: Path | None = None) -> None:
                 phone TEXT,
                 opted_out_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS brand_configs (
+                brand TEXT PRIMARY KEY,
+                tone TEXT NOT NULL DEFAULT 'friendly',
+                allowed_actions_json TEXT NOT NULL,
+                languages_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             """
         )
 

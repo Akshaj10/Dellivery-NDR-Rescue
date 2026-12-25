@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from backend.brand_config import choose_supported_language, get_brand_config, is_action_allowed
 from backend.db import (
     add_message,
     db_tx,
@@ -163,12 +164,12 @@ def _extract_day_offset(text: str) -> int | None:
 
 def _extract_slot(text: str) -> str | None:
     t = (text or "").lower()
-    if any(k in t for k in ("morning", "subah", "सुबह", "காலை", "am")):
-        return "morning"
-    if any(k in t for k in ("afternoon", "dopahar", "दोपहर", "மதியம்", "noon")):
-        return "afternoon"
     if any(k in t for k in ("evening", "shaam", "sham", "शाम", "மாலை")):
         return "evening"
+    if any(k in t for k in ("afternoon", "dopahar", "दोपहर", "மதியம்", "noon")):
+        return "afternoon"
+    if any(k in t for k in ("morning", "subah", "सुबह", "காலை")) or re.search(r"\bam\b", t):
+        return "morning"
     return None
 
 
@@ -198,7 +199,7 @@ def _rule_based_extract(text: str, conv: dict[str, Any], lang: str) -> dict[str,
         k in t
         for k in (
             "prepaid", "online", "upi", "pay now", "payment link", "card", "gpay", "phonepe",
-            "ऑनलाइन", "प्रीपेड", "ஆன்லைன்", "ப்ரீபெய்டு",
+            "ऑनलाइन", "प्रीपेड", "ஆன்லை", "ப்ரீபெய்டு", "செலுத்தலாமா",
         )
     ):
         return {
@@ -244,6 +245,22 @@ def _rule_based_extract(text: str, conv: dict[str, Any], lang: str) -> dict[str,
                 "landmark": landmark.strip(" ,."),
                 "city": conv.get("customer_city") or "",
                 "pincode": pin or "",
+            },
+            "reply": "",
+        }
+
+    # Draft address pincode follow-up (e.g. customer corrects pincode in next turn)
+    pending = conv.get("pending_action") or {}
+    if pending.get("action") == "address_draft" and pin:
+        draft = pending.get("payload") or {}
+        return {
+            "intent": "address_update",
+            "language": lang,
+            "extracted": {
+                "line1": draft.get("line1", ""),
+                "landmark": draft.get("landmark", ""),
+                "city": draft.get("city") or conv.get("customer_city") or "",
+                "pincode": pin,
             },
             "reply": "",
         }
@@ -456,9 +473,8 @@ class NDRRescueAgent:
 
         conv_id = new_id("conv_")
         now = utc_now_iso()
-        lang = fields.get("preferred_language") or "en"
-        if lang not in ("en", "hinglish", "hi", "ta"):
-            lang = "en"
+        brand_cfg = get_brand_config(fields["brand"], db_path=self.db_path)
+        lang = choose_supported_language(fields.get("preferred_language") or "en", brand_cfg)
 
         opted = is_opted_out(fields["awb"], fields.get("customer_phone"), db_path=self.db_path)
         status = "opted_out" if opted else "awaiting_reply"
@@ -563,7 +579,11 @@ class NDRRescueAgent:
             record_timeline(awb, "agent_paused", "Message queued for human operator (takeover active)", conversation_id=conversation_id, db_path=self.db_path)
             return []
 
-        lang = detect_script_language(text, fallback=conv.get("detected_language") or conv.get("preferred_language") or "en")
+        brand_cfg = get_brand_config(conv.get("brand"), db_path=self.db_path)
+        lang = choose_supported_language(
+            detect_script_language(text, fallback=conv.get("detected_language") or conv.get("preferred_language") or "en"),
+            brand_cfg,
+        )
         with db_tx(self.db_path) as conn:
             conn.execute("UPDATE conversations SET detected_language = ?, updated_at = ? WHERE id = ?", (lang, utc_now_iso(), conversation_id))
 
@@ -613,13 +633,23 @@ class NDRRescueAgent:
                 return [{"text": reply}]
 
         # 5. Structured extraction via Gemini (with PII masking) or deterministic fallback
-        decision = await self._understand_turn(conv, text, lang, mask_ctx)
+        decision = await self._understand_turn(conv, text, lang, mask_ctx, brand_cfg=brand_cfg)
         intent = decision.get("intent", "clarify")
-        detected_lang = decision.get("language") or lang
-        if detected_lang not in ("en", "hinglish", "hi", "ta"):
-            detected_lang = lang
+        detected_lang = choose_supported_language(decision.get("language") or lang, brand_cfg)
         extracted = decision.get("extracted") or {}
         reply = (decision.get("reply") or "").strip()
+
+        if intent in ("reattempt", "address_update", "prepaid", "rto") and not is_action_allowed(intent, brand_cfg):
+            allowed_str = ", ".join(brand_cfg.get("allowed_actions") or [])
+            msg = {
+                "en": f"Sorry, '{intent.replace('_', ' ')}' isn't enabled for {conv.get('brand')}. Available options: {allowed_str}.",
+                "hinglish": f"Maaf kijiye, {conv.get('brand')} ke liye '{intent.replace('_', ' ')}' available nahi hai. Options: {allowed_str}.",
+                "hi": f"क्षमा करें, {conv.get('brand')} के लिए '{intent.replace('_', ' ')}' उपलब्ध नहीं है। विकल्प: {allowed_str}।",
+                "ta": f"மன்னிக்கவும், {conv.get('brand')} ஆர்டருக்கு '{intent.replace('_', ' ')}' வசதி இல்லை. விருப்பங்கள்: {allowed_str}.",
+            }.get(detected_lang, f"Sorry, '{intent}' is not enabled for {conv.get('brand')}. Options: {allowed_str}.")
+            self._save_bot_reply(conversation_id, awb, msg, mask_ctx, conv)
+            record_timeline(awb, "brand_policy_blocked", f"Blocked disallowed action '{intent}' per {conv.get('brand')} config", conversation_id=conversation_id, db_path=self.db_path)
+            return [{"text": msg}]
 
         if intent == "opt_out":
             return await self._execute_opt_out(conv, client, detected_lang, mask_ctx)
@@ -667,6 +697,16 @@ class NDRRescueAgent:
             city = (extracted.get("city") or conv.get("customer_city") or "").strip()
             pincode = (extracted.get("pincode") or extract_pincode(text) or "").strip()
             if not line1 or not pincode or len(pincode) != 6:
+                if line1:
+                    with db_tx(self.db_path) as conn:
+                        conn.execute(
+                            "UPDATE conversations SET pending_action_json = ?, updated_at = ? WHERE id = ?",
+                            (
+                                json_dumps({"action": "address_draft", "payload": {"line1": line1, "landmark": landmark, "city": city}}),
+                                utc_now_iso(),
+                                conversation_id,
+                            ),
+                        )
                 msg = {
                     "en": "To update your address, please share your house/flat number, a nearby landmark, and the 6-digit pincode.",
                     "hinglish": "Address update karne ke liye kripya house/flat number, landmark aur 6-digit pincode bhej dijiye.",
@@ -749,10 +789,12 @@ class NDRRescueAgent:
         text: str,
         lang: str,
         mask_ctx: PIIMaskContext,
+        brand_cfg: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not self.llm.configured:
             return _rule_based_extract(text, conv, lang)
 
+        cfg = brand_cfg or get_brand_config(conv.get("brand"), db_path=self.db_path)
         history = get_messages(conv["id"], db_path=self.db_path)[-6:]
         masked_hist = [
             f"{m['role']}: {m.get('masked_text') or mask_ctx.mask_text(m['text'], known_name=conv.get('customer_name'), known_phone=conv.get('customer_phone'), known_address=conv.get('customer_address'))}"
@@ -761,6 +803,9 @@ class NDRRescueAgent:
         allowed_dates = [d.isoformat() for d in valid_reattempt_dates()]
         user_prompt = (
             f"Brand: {conv.get('brand')}\n"
+            f"Brand tone: {cfg.get('tone', 'friendly')}\n"
+            f"Brand allowed actions: {cfg.get('allowed_actions')}\n"
+            f"Brand supported languages: {cfg.get('languages')}\n"
             f"Reason code: {conv.get('reason_code')}\n"
             f"Detected language: {lang}\n"
             f"Today (IST): {today_ist().isoformat()}\n"

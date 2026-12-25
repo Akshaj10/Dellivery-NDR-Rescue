@@ -21,17 +21,19 @@ STOP_EXACT_RE = re.compile(
     re.IGNORECASE,
 )
 STOP_PHRASE_RE = re.compile(
-    r"\b(?:stop messaging|unsubscribe me|opt[\s\-]?out|do not contact|mat bhejo message|message band karo|नंबर हटा|मैसेज बंद करो)\b",
+    r"\b(?:stop messaging|unsubscribe me|opt[\s\-]?out|do not contact|mat bhejo message|message band karo|bhejna band karo|stop bhejna)\b|नंबर हटा|मैसेज बंद करो",
     re.IGNORECASE,
 )
 
 ABUSE_RE = re.compile(
-    r"\b(?:idiot|idiots|stupid|useless|scam|scammers|fraud|bakwas|pagal|chutiya|bewakoof|harami|gadha|faltu|nonsense|shut up|fuck|bastard|asshole|moron|cheaters|thieves|लूट|बकवास|बेकार|धोखा|पागल|முட்டாள்|ஏமாற்று)\b",
+    r"\b(?:idiot|idiots|stupid|useless|scam|scammers|fraud|bakwas|pagal|chutiya|bewakoof|harami|gadha|faltu|bekaar|bekar|nonsense|shut up|fuck|bastard|asshole|moron|cheaters|thieves|go to hell|worst company|dimaag mat khao)\b|"
+    r"लूट|बकवास|बेकार|धोखा|पागल|முட்டாள்|ஏமாற்று|பயனற்ற|தொல்லை",
     re.IGNORECASE,
 )
 
 PROMISE_ASK_RE = re.compile(
-    r"\b(?:discount|cashback|coupon|promo|free delivery|waive|refund|money back|10%|20%|50%|off milega|chhoot|डिस्काउंट|रिफंड|छूट|தள்ளுபடி|பணம் திரும்ப)\b",
+    r"\b(?:discount|cashback|coupon|promo|free delivery|waive|refund|money back|10%|20%|50%|off milega|chhoot)\b|"
+    r"डिस्काउंट|रिफंड|छूट|தள்ளுபடி|பணம் திரும்ப",
     re.IGNORECASE,
 )
 

@@ -18,6 +18,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.agent import NDRRescueAgent
+from backend.brand_config import (
+    ALL_ACTIONS,
+    ALL_LANGUAGES,
+    ALL_TONES,
+    ensure_seed_brand_configs,
+    list_brand_configs,
+    upsert_brand_config,
+)
 from backend.config import ROOT_DIR, settings
 from backend.db import (
     add_message,
@@ -71,6 +79,7 @@ async def _poll_tms_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    ensure_seed_brand_configs()
     poller_task: asyncio.Task[None] | None = None
     if settings.tms_enable_poller:
         poller_task = asyncio.create_task(_poll_tms_loop())
@@ -116,6 +125,12 @@ class SandboxNDRRequest(BaseModel):
     language: str = "en"
     customer_name: str = "Aarav Mehta"
     tms_api_key: str | None = None
+
+
+class BrandConfigRequest(BaseModel):
+    tone: str = "friendly"
+    allowed_actions: list[str]
+    languages: list[str]
 
 
 # --- Health ---
@@ -342,6 +357,30 @@ async def trigger_reminder(conversation_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Conversation not found")
     replies = await agent.send_reminder_if_needed(conversation_id)
     return get_conversation_detail(conversation_id) | {"replies": replies}
+
+
+# --- Brand Configs (G2) ---
+
+@app.get("/api/brands")
+def get_brands() -> dict[str, Any]:
+    return {
+        "items": list_brand_configs(),
+        "options": {"tones": ALL_TONES, "actions": ALL_ACTIONS, "languages": ALL_LANGUAGES},
+    }
+
+
+@app.put("/api/brands/{brand}")
+def update_brand(brand: str, req: BrandConfigRequest) -> dict[str, Any]:
+    try:
+        cfg = upsert_brand_config(
+            brand,
+            tone=req.tone,
+            allowed_actions=req.allowed_actions,
+            languages=req.languages,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"config": cfg}
 
 
 # --- Demo / Sandbox Helpers ---

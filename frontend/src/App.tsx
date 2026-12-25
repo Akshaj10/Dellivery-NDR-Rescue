@@ -9,10 +9,19 @@ import {
   RefreshCw,
   Search,
   Send,
+  Settings2,
   ShieldAlert,
   Sparkles,
   UserCheck,
 } from 'lucide-react'
+
+interface BrandConfig {
+  brand: string
+  tone: string
+  allowed_actions: string[]
+  languages: string[]
+  updated_at?: string
+}
 
 interface Metrics {
   contacted: number
@@ -107,6 +116,24 @@ export default function App() {
   const [showMasked, setShowMasked] = useState(false)
   const [busy, setBusy] = useState(false)
 
+  const [activeTab, setActiveTab] = useState<'console' | 'brands'>('console')
+  const [brandConfigs, setBrandConfigs] = useState<BrandConfig[]>([])
+  const [brandOptions, setBrandOptions] = useState<{ tones: string[]; actions: string[]; languages: string[] }>({
+    tones: ['friendly', 'formal', 'concise'],
+    actions: ['reattempt', 'address_update', 'prepaid', 'rto'],
+    languages: ['en', 'hinglish', 'hi', 'ta'],
+  })
+  const [savedBanner, setSavedBanner] = useState<string | null>(null)
+
+  const loadBrands = useCallback(async () => {
+    const res = await fetch('/api/brands')
+    if (res.ok) {
+      const data = await res.json()
+      setBrandConfigs(data.items || [])
+      if (data.options) setBrandOptions(data.options)
+    }
+  }, [])
+
   const loadList = useCallback(async () => {
     const params = new URLSearchParams()
     if (statusFilter !== 'all') params.set('status', statusFilter)
@@ -136,7 +163,46 @@ export default function App() {
 
   useEffect(() => {
     loadList()
-  }, [loadList])
+    loadBrands()
+  }, [loadList, loadBrands])
+
+  const updateBrandLocal = (brandName: string, patch: Partial<BrandConfig>) => {
+    setBrandConfigs((prev) => prev.map((b) => (b.brand === brandName ? { ...b, ...patch } : b)))
+  }
+
+  const toggleBrandListItem = (brandName: string, field: 'allowed_actions' | 'languages', val: string) => {
+    setBrandConfigs((prev) =>
+      prev.map((b) => {
+        if (b.brand !== brandName) return b
+        const exists = b[field].includes(val)
+        const next = exists ? b[field].filter((x) => x !== val) : [...b[field], val]
+        if (next.length === 0) return b
+        return { ...b, [field]: next }
+      }),
+    )
+  }
+
+  const saveBrand = async (cfg: BrandConfig) => {
+    setBusy(true)
+    try {
+      const res = await fetch(`/api/brands/${encodeURIComponent(cfg.brand)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tone: cfg.tone,
+          allowed_actions: cfg.allowed_actions,
+          languages: cfg.languages,
+        }),
+      })
+      if (res.ok) {
+        setSavedBanner(`Saved ${cfg.brand} policy`)
+        setTimeout(() => setSavedBanner(null), 2500)
+        await loadBrands()
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (selectedId) loadDetail(selectedId)
@@ -225,6 +291,29 @@ export default function App() {
           </div>
         </div>
         <div className="flex items-center gap-2.5">
+          <div className="flex rounded-md bg-slate-800 p-0.5 border border-slate-700 mr-1">
+            <button
+              onClick={() => setActiveTab('console')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                activeTab === 'console' ? 'bg-slate-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Conversations
+            </button>
+            <button
+              onClick={() => {
+                setActiveTab('brands')
+                loadBrands()
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                activeTab === 'brands' ? 'bg-slate-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              Brand Config
+            </button>
+          </div>
           <button
             onClick={handleSeedDemo}
             disabled={busy}
@@ -271,6 +360,88 @@ export default function App() {
       </section>
 
       {/* Main Workspace */}
+      {activeTab === 'brands' ? (
+        <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">Per-Brand Policy Configuration (G2)</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Configure tone, allowed write-back actions, and supported languages per D2C brand. Changes apply immediately to new turns.
+              </p>
+            </div>
+            {savedBanner && (
+              <span className="text-xs font-medium px-3 py-1.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                {savedBanner}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {brandConfigs.map((cfg) => (
+              <div key={cfg.brand} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-slate-900">{cfg.brand}</h3>
+                  <select
+                    value={cfg.tone}
+                    onChange={(e) => updateBrandLocal(cfg.brand, { tone: e.target.value })}
+                    className="text-xs border border-slate-300 rounded px-2 py-1 bg-slate-50"
+                  >
+                    {brandOptions.tones.map((t) => (
+                      <option key={t} value={t}>Tone: {t}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500 mb-1.5">Allowed Actions</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {brandOptions.actions.map((act) => {
+                      const on = cfg.allowed_actions.includes(act)
+                      return (
+                        <button
+                          key={act}
+                          onClick={() => toggleBrandListItem(cfg.brand, 'allowed_actions', act)}
+                          className={`text-[11px] px-2.5 py-1 rounded-full border cursor-pointer transition ${
+                            on ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {act.replace('_', ' ')}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-medium text-slate-500 mb-1.5">Supported Languages</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {brandOptions.languages.map((l) => {
+                      const on = cfg.languages.includes(l)
+                      return (
+                        <button
+                          key={l}
+                          onClick={() => toggleBrandListItem(cfg.brand, 'languages', l)}
+                          className={`text-[11px] px-2.5 py-1 rounded-full border uppercase cursor-pointer transition ${
+                            on ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {l}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <div className="pt-1 flex justify-end">
+                  <button
+                    onClick={() => saveBrand(cfg)}
+                    disabled={busy}
+                    className="px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-500 text-white disabled:opacity-50 cursor-pointer"
+                  >
+                    Save Policy
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </main>
+      ) : (
       <main className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden">
         {/* Left Sidebar: Filters & NDR List */}
         <aside className="lg:col-span-3 border-r border-slate-200 bg-white flex flex-col min-h-0">
@@ -532,6 +703,7 @@ export default function App() {
           ) : null}
         </aside>
       </main>
+      )}
     </div>
   )
 }

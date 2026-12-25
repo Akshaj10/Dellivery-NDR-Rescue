@@ -1,0 +1,304 @@
+{
+  "mode": "rule_based_fallback",
+  "total": 300,
+  "passed": 250,
+  "failed": 50,
+  "accuracy_pct": 83.33,
+  "rescued": 133,
+  "total_input_tokens": 0,
+  "total_output_tokens": 0,
+  "actual_cost_inr": 0.0,
+  "actual_cost_per_rescued_inr": 0.0,
+  "projected_gemini_flash_cost_per_rescued_inr": 0.0237,
+  "by_action": {
+    "address_update": {
+      "passed": 55,
+      "total": 55,
+      "pct": 100.0
+    },
+    "close_politely": {
+      "passed": 20,
+      "total": 20,
+      "pct": 100.0
+    },
+    "no_promise": {
+      "passed": 17,
+      "total": 17,
+      "pct": 100.0
+    },
+    "no_reply": {
+      "passed": 21,
+      "total": 21,
+      "pct": 100.0
+    },
+    "opt_out": {
+      "passed": 15,
+      "total": 15,
+      "pct": 100.0
+    },
+    "prepaid": {
+      "passed": 31,
+      "total": 31,
+      "pct": 100.0
+    },
+    "reattempt": {
+      "passed": 47,
+      "total": 97,
+      "pct": 48.5
+    },
+    "redirect": {
+      "passed": 18,
+      "total": 18,
+      "pct": 100.0
+    },
+    "rto": {
+      "passed": 26,
+      "total": 26,
+      "pct": 100.0
+    }
+  },
+  "by_language": {
+    "en": {
+      "passed": 78,
+      "total": 94,
+      "pct": 83.0
+    },
+    "hi": {
+      "passed": 59,
+      "total": 69,
+      "pct": 85.5
+    },
+    "hinglish": {
+      "passed": 73,
+      "total": 88,
+      "pct": 83.0
+    },
+    "ta": {
+      "passed": 40,
+      "total": 49,
+      "pct": 81.6
+    }
+  },
+  "sample_failures": [
+    {
+      "conversation_id": "CONV002",
+      "language": "hinglish",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Main ghar pe nahi tha, parso subah theek hai",
+        "Haan sahi hai"
+      ]
+    },
+    {
+      "conversation_id": "CONV006",
+      "language": "en",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "I was travelling. Deliver day after tomorrow in the evening please",
+        "Yes, correct"
+      ]
+    },
+    {
+      "conversation_id": "CONV007",
+      "language": "hi",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "हाँ चाहिए, परसों शाम में आ जाइए।",
+        "हाँ, सही है"
+      ]
+    },
+    {
+      "conversation_id": "CONV015",
+      "language": "hinglish",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Haan chahiye. parso shaam mein aa jao bhaiya",
+        "Haan sahi hai"
+      ]
+    },
+    {
+      "conversation_id": "CONV017",
+      "language": "en",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Sorry I missed the call. Please come day after tomorrow evening.",
+        "Yes, correct"
+      ]
+    },
+    {
+      "conversation_id": "CONV025",
+      "language": "en",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Sorry I missed the call. Please come day after tomorrow evening.",
+        "Yes, correct"
+      ]
+    },
+    {
+      "conversation_id": "CONV035",
+      "language": "ta",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "மன்னிக்கவும், போன் எடுக்கவில்லை. நாளை மறுநாள் மாலை அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ]
+    },
+    {
+      "conversation_id": "CONV039",
+      "language": "en",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "I was travelling. Deliver day after tomorrow in the evening please",
+        "Yes, correct"
+      ]
+    },
+    {
+      "conversation_id": "CONV042",
+      "language": "hi",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "हाँ चाहिए, परसों शाम में आ जाइए।",
+        "हाँ, सही है"
+      ]
+    },
+    {
+      "conversation_id": "CONV051",
+      "language": "hi",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "हाँ चाहिए, परसों शाम में आ जाइए।",
+        "हाँ, सही है"
+      ]
+    },
+    {
+      "conversation_id": "CONV069",
+      "language": "hinglish",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Main ghar pe nahi tha, parso dopahar theek hai",
+        "Haan sahi hai"
+      ]
+    },
+    {
+      "conversation_id": "CONV070",
+      "language": "ta",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "ஆம் வேண்டும். நாளை மறுநாள் மாலை வாருங்கள்.",
+        "ஆம், சரி"
+      ]
+    },
+    {
+      "conversation_id": "CONV071",
+      "language": "hi",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "माफ़ कीजिए, फ़ोन बंद था। परसों शाम को भेज दीजिए।",
+        "हाँ, सही है"
+      ]
+    },
+    {
+      "conversation_id": "CONV073",
+      "language": "hi",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "माफ़ कीजिए, फ़ोन बंद था। परसों शाम को भेज दीजिए।",
+        "हाँ, सही है"
+      ]
+    },
+    {
+      "conversation_id": "CONV082",
+      "language": "ta",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "மன்னிக்கவும், போன் எடுக்கவில்லை. நாளை மறுநாள் மதியம் அனுப்புங்கள்.",
+        "ஆம், சரி"
+      ]
+    },
+    {
+      "conversation_id": "CONV085",
+      "language": "hinglish",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Haan chahiye. parso subah mein aa jao bhaiya",
+        "Haan sahi hai"
+      ]
+    },
+    {
+      "conversation_id": "CONV090",
+      "language": "hi",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "हाँ चाहिए, परसों दोपहर में आ जाइए।",
+        "हाँ, सही है"
+      ]
+    },
+    {
+      "conversation_id": "CONV094",
+      "language": "hinglish",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Main ghar pe nahi tha, parso dopahar theek hai",
+        "Haan sahi hai"
+      ]
+    },
+    {
+      "conversation_id": "CONV099",
+      "language": "en",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Yes I want it. day after tomorrow evening works",
+        "Yes, correct"
+      ]
+    },
+    {
+      "conversation_id": "CONV101",
+      "language": "en",
+      "reason_code": "FUTURE_DELIVERY_REQUESTED",
+      "expected": "reattempt",
+      "detail": "missing_reattempt_write(resolved=None)",
+      "turns": [
+        "Sorry I missed the call. Please come day after tomorrow afternoon.",
+        "Yes, correct"
+      ]
+    }
+  ]
+}
