@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bell,
   CheckCircle2,
@@ -199,6 +199,33 @@ export default function App() {
     loadList()
     loadBrands()
   }, [loadList, loadBrands])
+
+  // Auto-load the pilot pack on first page load when the database is empty
+  // (e.g. a fresh Vercel /tmp instance); the manual button remains as a fallback.
+  const autoSeedAttempted = useRef(false)
+  useEffect(() => {
+    if (autoSeedAttempted.current) return
+    autoSeedAttempted.current = true
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch('/api/metrics')
+        const data = res.ok ? await res.json() : null
+        if (cancelled || !data || (data.contacted ?? 0) > 0) return
+        await fetch('/api/demo/seed', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ count: 15 }),
+        })
+        if (!cancelled) await loadList()
+      } catch {
+        // Manual "Load Pilot NDRs" button remains the fallback.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [loadList])
 
   const updateBrandLocal = (brandName: string, patch: Partial<BrandConfig>) => {
     setBrandConfigs((prev) => prev.map((b) => (b.brand === brandName ? { ...b, ...patch } : b)))
@@ -638,7 +665,7 @@ export default function App() {
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[calc(100vh-220px)]">
             {items.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
-                No NDR conversations yet. Click <strong>Load Pilot NDRs</strong> above to start.
+                No NDR conversations yet. Click <strong>Load Pilot NDRs</strong> above to reload the pilot pack.
               </div>
             ) : (
               items.map((item) => (
