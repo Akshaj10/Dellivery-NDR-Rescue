@@ -827,8 +827,19 @@ export default function App() {
               </div>
             </>
           ) : (
-            <div className="flex-1 flex items-center justify-center text-sm text-slate-500">
-              Select a conversation to view messages and timeline.
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm text-slate-500">
+              <p>
+                No conversation loaded yet. Click <strong>Load Pilot NDRs</strong> above to load the pilot pack, then select a
+                conversation to view messages and timeline.
+              </p>
+              <button
+                onClick={handleSeedDemo}
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 transition cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Load Pilot NDRs
+              </button>
             </div>
           )}
         </section>
