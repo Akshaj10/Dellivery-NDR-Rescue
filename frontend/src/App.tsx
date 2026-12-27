@@ -278,12 +278,19 @@ export default function App() {
   const handleSeedDemo = async () => {
     setBusy(true)
     try {
-      await fetch('/api/demo/seed', {
+      const res = await fetch('/api/demo/seed', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ count: 15 }),
       })
-      await loadList()
+      if (res.ok) {
+        await loadList()
+        // Explicitly open the first conversation so the detail pane populates
+        // even when a stale selectedId from a previous (ephemeral) DB exists.
+        const listRes = await fetch('/api/conversations')
+        const data = listRes.ok ? await listRes.json() : null
+        if (data?.items?.length) setSelectedId(data.items[0].id)
+      }
     } finally {
       setBusy(false)
     }
@@ -430,7 +437,7 @@ export default function App() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 transition cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            Load Pilot NDRs
+            {busy ? 'Loading pilot NDRs…' : 'Load Pilot NDRs'}
           </button>
           <button
             onClick={() => {
@@ -833,12 +840,13 @@ export default function App() {
                 conversation to view messages and timeline.
               </p>
               <button
+                type="button"
                 onClick={handleSeedDemo}
                 disabled={busy}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 transition cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Load Pilot NDRs
+                {busy ? 'Loading pilot NDRs…' : 'Load Pilot NDRs'}
               </button>
             </div>
           )}
