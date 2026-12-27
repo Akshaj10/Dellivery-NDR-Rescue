@@ -77,18 +77,69 @@ async def _poll_tms_loop() -> None:
         await asyncio.sleep(max(15, settings.tms_poll_interval_seconds))
 
 
+async def _reminder_scheduler_loop() -> None:
+    while True:
+        try:
+            res = await _sweep_stale_reminders(min_age_minutes=settings.reminder_delay_minutes)
+            if res["reminded"] or res["voice_escalated"]:
+                logger.info(
+                    "Reminder sweep: checked=%d reminded=%d voice_escalated=%d",
+                    res["checked"],
+                    res["reminded"],
+                    res["voice_escalated"],
+                )
+        except Exception as exc:
+            logger.warning("Reminder scheduler iteration failed: %s", exc)
+        await asyncio.sleep(max(15, settings.reminder_sweep_interval_seconds))
+
+
+async def _sweep_stale_reminders(*, min_age_minutes: int = 0) -> dict[str, int]:
+    from datetime import timedelta, timezone
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max(0, min_age_minutes))).isoformat()
+    conn = get_connection()
+    if min_age_minutes > 0:
+        rows = conn.execute(
+            "SELECT id FROM conversations WHERE status = 'awaiting_reply' AND opted_out = 0 AND human_takeover = 0 AND updated_at <= ?",
+            (cutoff,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id FROM conversations WHERE status = 'awaiting_reply' AND opted_out = 0 AND human_takeover = 0"
+        ).fetchall()
+    reminded = 0
+    escalated_with_voice = 0
+    for r in rows:
+        conv_before = get_conversation(r["id"])
+        if not conv_before:
+            continue
+        if conv_before.get("reminder_sent"):
+            await agent.send_reminder_if_needed(r["id"])
+            escalated_with_voice += 1
+        else:
+            reps = await agent.send_reminder_if_needed(r["id"])
+            if reps:
+                reminded += 1
+    return {"checked": len(rows), "reminded": reminded, "voice_escalated": escalated_with_voice}
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
     ensure_seed_brand_configs()
     poller_task: asyncio.Task[None] | None = None
+    reminder_task: asyncio.Task[None] | None = None
     if settings.tms_enable_poller:
         poller_task = asyncio.create_task(_poll_tms_loop())
+    if settings.enable_reminder_scheduler:
+        reminder_task = asyncio.create_task(_reminder_scheduler_loop())
     try:
         yield
     finally:
         if poller_task:
             poller_task.cancel()
+        if reminder_task:
+            reminder_task.cancel()
 
 
 app = FastAPI(title="Dellivery NDR Rescue API", version="1.0.0", lifespan=lifespan)
@@ -141,8 +192,11 @@ def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "llm_provider": settings.llm_provider,
+        "llm_model": agent.llm.model,
         "llm_configured": agent.llm.configured,
         "eval_hooks_enabled": settings.enable_eval_hooks,
+        "reminder_scheduler_enabled": settings.enable_reminder_scheduler,
+        "reminder_delay_minutes": settings.reminder_delay_minutes,
         "tms_base_url": settings.tms_base_url,
     }
 
@@ -199,6 +253,9 @@ async def tms_webhook(payload: dict[str, Any]) -> dict[str, Any]:
 def _sanitize_conversation(c: dict[str, Any]) -> dict[str, Any]:
     out = dict(c)
     out.pop("tms_api_key", None)
+    phone = out.get("customer_phone") or ""
+    if phone:
+        out["customer_phone"] = ("*" * max(0, len(phone) - 4)) + phone[-4:]
     return out
 
 
@@ -415,6 +472,46 @@ def get_brands() -> dict[str, Any]:
         "items": list_brand_configs(),
         "options": {"tones": ALL_TONES, "actions": ALL_ACTIONS, "languages": ALL_LANGUAGES},
     }
+
+
+# --- Audit Trail & Batch Jobs ---
+
+@app.get("/api/audit")
+def get_audit_trail() -> dict[str, Any]:
+    conn = get_connection()
+    rows = conn.execute(
+        "SELECT idempotency_key, awb, action, payload_json, status, response_json, created_at, updated_at "
+        "FROM idempotency_log ORDER BY updated_at DESC LIMIT 200"
+    ).fetchall()
+    items = [row_to_dict(r) for r in rows if r is not None]
+    return {"items": items}
+
+
+@app.post("/api/jobs/poll")
+async def run_poll_job() -> dict[str, Any]:
+    if not settings.tms_api_key:
+        raise HTTPException(status_code=400, detail="TMS_API_KEY is not configured")
+    client = TMSClient(api_key=settings.tms_api_key)
+    try:
+        ndrs = await client.list_all_ndrs(status="open")
+    except TMSError as exc:
+        raise HTTPException(status_code=502, detail=f"TMS poll failed: {exc}")
+    conn = get_connection()
+    created = 0
+    for item in ndrs:
+        awb = item.get("awb")
+        if not awb:
+            continue
+        if conn.execute("SELECT 1 FROM conversations WHERE awb = ? LIMIT 1", (awb,)).fetchone():
+            continue
+        await agent.start_conversation(awb=awb, tms_api_key=settings.tms_api_key, ndr_payload=item, tms_client=client)
+        created += 1
+    return {"polled": len(ndrs), "created": created}
+
+
+@app.post("/api/jobs/reminders")
+async def run_reminders_job(min_age_minutes: int = Query(default=0, ge=0)) -> dict[str, Any]:
+    return await _sweep_stale_reminders(min_age_minutes=min_age_minutes)
 
 
 @app.put("/api/brands/{brand}")

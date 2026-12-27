@@ -3,10 +3,12 @@ import {
   Bell,
   CheckCircle2,
   Clock,
+  FileCheck2,
   Headphones,
   MessageSquare,
   Package,
   PhoneCall,
+  PlusCircle,
   RefreshCw,
   Search,
   Send,
@@ -22,6 +24,16 @@ interface BrandConfig {
   allowed_actions: string[]
   languages: string[]
   updated_at?: string
+}
+
+interface AuditEntry {
+  idempotency_key: string
+  awb: string
+  action: string
+  status: string
+  payload?: Record<string, unknown>
+  created_at: string
+  updated_at: string
 }
 
 interface Metrics {
@@ -129,7 +141,8 @@ export default function App() {
   const [showMasked, setShowMasked] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<'console' | 'brands'>('console')
+  const [activeTab, setActiveTab] = useState<'console' | 'brands' | 'audit'>('console')
+  const [auditItems, setAuditItems] = useState<AuditEntry[]>([])
   const [brandConfigs, setBrandConfigs] = useState<BrandConfig[]>([])
   const [brandOptions, setBrandOptions] = useState<{ tones: string[]; actions: string[]; languages: string[] }>({
     tones: ['friendly', 'formal', 'concise'],
@@ -144,6 +157,14 @@ export default function App() {
       const data = await res.json()
       setBrandConfigs(data.items || [])
       if (data.options) setBrandOptions(data.options)
+    }
+  }, [])
+
+  const loadAudit = useCallback(async () => {
+    const res = await fetch('/api/audit')
+    if (res.ok) {
+      const data = await res.json()
+      setAuditItems(data.items || [])
     }
   }, [])
 
@@ -236,6 +257,24 @@ export default function App() {
         body: JSON.stringify({ count: 15 }),
       })
       await loadList()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCreateSandboxNdr = async () => {
+    setBusy(true)
+    try {
+      const res = await fetch('/api/sandbox/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason_code: 'CUSTOMER_NOT_REACHABLE', language: 'hinglish', customer_name: 'Aarav Mehta' }),
+      })
+      if (res.ok) {
+        const data = await res.json()
+        await loadList()
+        if (data.conversation_id) setSelectedId(data.conversation_id)
+      }
     } finally {
       setBusy(false)
     }
@@ -337,7 +376,27 @@ export default function App() {
               <Settings2 className="w-3.5 h-3.5" />
               Brand Config
             </button>
+            <button
+              onClick={() => {
+                setActiveTab('audit')
+                loadAudit()
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
+                activeTab === 'audit' ? 'bg-slate-600 text-white' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <FileCheck2 className="w-3.5 h-3.5" />
+              Audit Trail
+            </button>
           </div>
+          <button
+            onClick={handleCreateSandboxNdr}
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 transition cursor-pointer"
+          >
+            <PlusCircle className="w-3.5 h-3.5" />
+            New Sandbox NDR
+          </button>
           <button
             onClick={handleSeedDemo}
             disabled={busy}
@@ -384,7 +443,71 @@ export default function App() {
       </section>
 
       {/* Main Workspace */}
-      {activeTab === 'brands' ? (
+      {activeTab === 'audit' ? (
+        <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">Idempotency & Write-Ahead Audit Trail</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Every TMS write-back uses a deterministic Idempotency-Key so retries after dropped responses never double-book.
+              </p>
+            </div>
+            <button
+              onClick={loadAudit}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-white border border-slate-300 hover:bg-slate-50 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh Audit
+            </button>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-4 py-2.5 font-semibold">AWB</th>
+                  <th className="px-4 py-2.5 font-semibold">Action</th>
+                  <th className="px-4 py-2.5 font-semibold">Status</th>
+                  <th className="px-4 py-2.5 font-semibold">Idempotency Key</th>
+                  <th className="px-4 py-2.5 font-semibold">Payload</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {auditItems.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                      No TMS write-back intents recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  auditItems.map((row) => (
+                    <tr key={row.idempotency_key} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{row.awb}</td>
+                      <td className="px-4 py-2.5">{row.action}</td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                            row.status === 'succeeded'
+                              ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                              : row.status === 'failed'
+                                ? 'bg-rose-100 text-rose-800 border-rose-200'
+                                : 'bg-amber-100 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600">{row.idempotency_key}</td>
+                      <td className="px-4 py-2.5 font-mono text-[11px] text-slate-600 truncate max-w-xs">
+                        {row.payload ? JSON.stringify(row.payload) : '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </main>
+      ) : activeTab === 'brands' ? (
         <main className="flex-1 p-6 max-w-6xl w-full mx-auto space-y-4">
           <div className="flex items-center justify-between">
             <div>

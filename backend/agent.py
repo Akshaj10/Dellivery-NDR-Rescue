@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from backend.brand_config import choose_supported_language, get_brand_config, is_action_allowed
+from backend.brand_config import apply_tone, choose_supported_language, get_brand_config, is_action_allowed
 from backend.db import (
     add_message,
     db_tx,
@@ -127,9 +127,12 @@ def format_opener(
     return tpl.format(name=first_name, brand=brand or "Dellivery", awb=awb, amount=int(amount or 0))
 
 
-def _is_confirmation(text: str) -> bool:
+def _is_confirmation(text: str, *, pending_action: str | None = None) -> bool:
     t = (text or "").strip().lower()
-    if re.search(r"\b(?:no|nahi|nhi|wrong|galat|change|wait|mat|cancel|illai|வேண்டாம்|नहीं)\b", t):
+    neg_pattern = r"\b(?:no|nahi|nhi|wrong|galat|change|wait|mat|illai)\b|வேண்டாம்|नहीं"
+    if pending_action != "rto":
+        neg_pattern = r"\b(?:no|nahi|nhi|wrong|galat|change|wait|mat|cancel|illai)\b|வேண்டாம்|नहीं"
+    if re.search(neg_pattern, t):
         return False
     return bool(
         re.search(
@@ -326,9 +329,10 @@ def _confirmation_message(action: str, payload: dict[str, Any], lang: str, awb: 
         return f"Please confirm: we'll schedule a re-attempt for {awb} on {d} in the {s} slot. Is this correct? (Yes / No)"
     if action == "address_update":
         line1 = payload.get("line1", "")
-        landmark = payload.get("landmark", "")
+        landmark = (payload.get("landmark") or "").strip()
         pincode = payload.get("pincode", "")
-        lm_part = f", near {landmark}" if landmark else ""
+        lm_clean = re.sub(r"^near\s+", "", landmark, flags=re.IGNORECASE).strip()
+        lm_part = f", near {lm_clean}" if lm_clean else ""
         if lang == "hinglish":
             return f"Confirm kar raha hoon: Order {awb} ka naya address hai '{line1}{lm_part}', pincode {pincode}. Kya yeh sahi hai? (Haan / Nahi)"
         if lang == "hi":
@@ -532,13 +536,17 @@ class NDRRescueAgent:
             record_timeline(fields["awb"], "opt_out_suppressed", "Skipped opener because shipment/customer is opted out", conversation_id=conv_id, db_path=self.db_path)
             return get_conversation(conv_id, db_path=self.db_path) or {}, []
 
-        opener = format_opener(
-            fields["reason_code"],
+        opener = apply_tone(
+            format_opener(
+                fields["reason_code"],
+                lang,
+                fields["customer_name"],
+                fields["brand"],
+                fields["awb"],
+                fields["cod_amount"],
+            ),
+            brand_cfg.get("tone"),
             lang,
-            fields["customer_name"],
-            fields["brand"],
-            fields["awb"],
-            fields["cod_amount"],
         )
         mask_ctx = PIIMaskContext()
         masked_opener = mask_ctx.mask_text(
@@ -618,7 +626,7 @@ class NDRRescueAgent:
         # 4. If awaiting confirmation of a pending structured outcome
         if conv.get("stage") == "confirming" and conv.get("pending_action"):
             pending = conv["pending_action"]
-            if _is_confirmation(text):
+            if _is_confirmation(text, pending_action=pending.get("action")):
                 return await self._execute_writeback(conv, client, pending["action"], pending["payload"], lang, mask_ctx)
             if _is_rejection(text):
                 with db_tx(self.db_path) as conn:
@@ -695,10 +703,18 @@ class NDRRescueAgent:
             return self._ask_confirmation(conv, "reattempt", payload, detected_lang, mask_ctx)
 
         if intent == "address_update":
-            line1 = (extracted.get("line1") or "").strip()
-            landmark = (extracted.get("landmark") or "").strip()
-            city = (extracted.get("city") or conv.get("customer_city") or "").strip()
+            line1 = mask_ctx.unmask_text((extracted.get("line1") or "").strip())
+            landmark = mask_ctx.unmask_text((extracted.get("landmark") or "").strip())
+            city = mask_ctx.unmask_text((extracted.get("city") or conv.get("customer_city") or "").strip())
             pincode = (extracted.get("pincode") or extract_pincode(text) or "").strip()
+            # If the LLM left a placeholder or empty line1, recover from raw customer text
+            if not line1 or "<ADDRESS_" in line1:
+                line1 = re.sub(
+                    r",?\s*(?:pin\s*code|pincode|பின்கோடு|पिनकोड)?\s*:?\s*[1-9]\d{5}\s*$",
+                    "",
+                    text.strip(),
+                    flags=re.IGNORECASE,
+                ).strip(" ,.")
             if not line1 or not pincode or len(pincode) != 6:
                 if line1:
                     with db_tx(self.db_path) as conn:
@@ -867,9 +883,32 @@ class NDRRescueAgent:
                     """,
                     (resp.input_tokens, resp.output_tokens, resp.cost_inr, utc_now_iso(), conv["id"]),
                 )
+            record_timeline(
+                conv["awb"],
+                "llm_decision",
+                f"Gemini ({self.llm.model}) classified intent='{resp.data.get('intent')}' ({resp.input_tokens}+{resp.output_tokens} tok, ₹{resp.cost_inr:.4f})",
+                conversation_id=conv["id"],
+                payload={
+                    "provider": resp.provider,
+                    "model": self.llm.model,
+                    "intent": resp.data.get("intent"),
+                    "input_tokens": resp.input_tokens,
+                    "output_tokens": resp.output_tokens,
+                    "cost_inr": resp.cost_inr,
+                },
+                db_path=self.db_path,
+            )
             return resp.data or _rule_based_extract(text, conv, lang)
         except Exception as exc:
             logger.warning("LLM failed (%s); falling back to rule-based extractor", exc)
+            record_timeline(
+                conv["awb"],
+                "llm_fallback",
+                f"Gemini call failed ({type(exc).__name__}); used rule-based fallback",
+                conversation_id=conv["id"],
+                payload={"error": str(exc)[:180]},
+                db_path=self.db_path,
+            )
             return _rule_based_extract(text, conv, lang)
 
     def _ask_confirmation(
@@ -983,6 +1022,9 @@ class NDRRescueAgent:
         if contains_forbidden_promise(safe_text):
             lang = conv.get("detected_language") or "en"
             safe_text = CANNED["no_promise"].get(lang, CANNED["no_promise"]["en"])
+        brand_cfg = get_brand_config(conv.get("brand"), db_path=self.db_path)
+        lang = conv.get("detected_language") or conv.get("preferred_language") or "en"
+        safe_text = apply_tone(safe_text, brand_cfg.get("tone"), lang)
         masked = mask_ctx.mask_text(
             safe_text,
             known_name=conv.get("customer_name"),

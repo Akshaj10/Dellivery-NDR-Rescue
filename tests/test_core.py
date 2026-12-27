@@ -278,3 +278,90 @@ async def test_voice_call_fallback_and_opt_out_block(tmp_path: Path):
     with pytest.raises(PermissionError):
         await agent.trigger_voice_call(conv2["id"])
     assert len(get_voice_calls("DLV-VC-OPT", db_path=db_file)) == 0
+
+
+def test_audit_endpoint_and_phone_masking(monkeypatch, tmp_path: Path):
+    from backend import main as main_mod
+
+    sanitized = main_mod._sanitize_conversation({"awb": "AWB1", "customer_phone": "9876543210", "tms_api_key": "secret"})
+    assert sanitized["customer_phone"] == "******3210"
+    assert "tms_api_key" not in sanitized
+
+    db_file = tmp_path / "audit.db"
+    init_db(db_file)
+    monkeypatch.setattr(main_mod, "agent", NDRRescueAgent(llm=GeminiLLMClient(api_key=""), db_path=db_file))
+    client = TestClient(main_mod.app)
+    res = client.get("/api/audit")
+    assert res.status_code == 200
+    assert "items" in res.json()
+
+
+def test_tone_and_address_regex_precision():
+    from backend.brand_config import apply_tone
+
+    friendly = "Hi Aarav! We couldn't deliver your order."
+    formal = apply_tone(friendly, "formal", "en")
+    assert formal.startswith("Dear Aarav.")
+    assert "could not" in formal
+
+    ctx = PIIMaskContext()
+    masked_opener = ctx.mask_text("Please share your complete address (house/flat no.), landmark, and 6-digit pincode.")
+    assert "(house/flat no.)" in masked_opener
+    masked_addr = ctx.mask_text("It is Flat 302, Shanti Apartments, Sector 21, pincode 560038")
+    assert "Flat 302" not in masked_addr
+    assert "<ADDRESS_" in masked_addr
+
+
+@pytest.mark.asyncio
+async def test_reminder_sweep_job_and_llm_fallback_logging(monkeypatch, tmp_path: Path):
+    from backend import main as main_mod
+    from backend.db import db_tx
+
+    db_file = tmp_path / "sweep.db"
+    init_db(db_file)
+    monkeypatch.setattr(main_mod, "agent", NDRRescueAgent(llm=GeminiLLMClient(api_key="bad-key"), db_path=db_file))
+
+    class FailingLLM(GeminiLLMClient):
+        @property
+        def configured(self) -> bool:
+            return True
+
+        async def generate_json(self, system_prompt: str, user_prompt: str):
+            raise RuntimeError("simulated LLM outage")
+
+    main_mod.agent.llm = FailingLLM(api_key="bad-key")
+    state = {"calls": [], "idempotency_keys": set(), "applied_writes": [], "reattempt_hits": 0}
+    client = TMSClient(api_key="k", base_url="http://mock", transport=_make_mock_tms_transport(state), db_path=db_file)
+
+    conv, _ = await main_mod.agent.start_conversation(
+        awb="DLV-SWEEP-1",
+        ndr_payload={"awb": "DLV-SWEEP-1", "brand": "boAt", "reason_code": "CUSTOMER_NOT_REACHABLE", "customer": {"name": "Nia", "phone": "9000099999"}},
+        tms_client=client,
+    )
+    await main_mod.agent.handle_customer_message(conv["id"], "tomorrow morning", tms_client=client)
+    tl = [e["event_type"] for e in get_timeline("DLV-SWEEP-1", db_path=db_file)]
+    assert "llm_fallback" in tl
+
+    # Age the conversation back 3 hours in SQLite and verify sweep catches it via get_connection
+    from backend import db as db_mod
+    monkeypatch.setattr(db_mod, "settings", type("S", (), {"database_path": db_file})())
+    with db_tx(db_file) as conn:
+        conn.execute("UPDATE conversations SET status='awaiting_reply', updated_at='2020-01-01T00:00:00+00:00' WHERE id=?", (conv["id"],))
+    res = await main_mod._sweep_stale_reminders(min_age_minutes=60)
+    assert res["reminded"] == 1
+    assert res["checked"] == 1
+
+
+def test_rto_confirmation_and_landmark_dedup():
+    from backend.agent import _confirmation_message, _is_confirmation
+
+    assert _is_confirmation("Yes, cancel it", pending_action="rto") is True
+    assert _is_confirmation("Yes, cancel it", pending_action="reattempt") is False
+    msg = _confirmation_message(
+        "address_update",
+        {"line1": "Flat 302, MG Road", "landmark": "Near main road", "pincode": "560038"},
+        "en",
+        "AWB123",
+    )
+    assert "near Near" not in msg
+    assert "near main road" in msg

@@ -12,7 +12,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{9}(?!\d)")
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
 ADDRESS_LINE_RE = re.compile(
-    r"\b(?:flat|house|h\.?\s*no\.?|plot|apt|apartment|sector|road|rd|street|st|lane|nagar|colony|block)\b[^.\n]{4,80}",
+    r"\b(?:flat|house|h\.?\s*no\.?|plot|apt|apartment|sector|road|rd|street|st|lane|nagar|colony|block)\b(?=[^.\n]*\d)[^.\n]{3,80}",
     re.IGNORECASE,
 )
 

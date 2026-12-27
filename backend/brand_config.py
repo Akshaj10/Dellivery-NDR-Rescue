@@ -126,3 +126,22 @@ def choose_supported_language(preferred: str, config: dict[str, Any]) -> str:
 
 def is_action_allowed(action: str, config: dict[str, Any]) -> bool:
     return action in (config.get("allowed_actions") or ALL_ACTIONS)
+
+
+def apply_tone(text: str, tone: str | None, language: str = "en") -> str:
+    """Apply brand tone ('friendly', 'formal', 'concise') deterministically to templated replies."""
+    t = (tone or "friendly").strip().lower()
+    out = (text or "").strip()
+    if not out or t == "friendly":
+        return out
+    if t == "formal":
+        if language == "en":
+            out = out.replace("Hi ", "Dear ").replace("!", ".").replace("we'll", "we will").replace("couldn't", "could not")
+            out = out.replace("Thank you.", "Thank you for your cooperation.")
+        elif language == "hinglish":
+            out = out.replace("Hi ", "Namaste ").replace("!", ".")
+    elif t == "concise":
+        out = out.replace("Just checking in on your ", "Reminder for ")
+        out = out.replace("Please confirm: we'll schedule a re-attempt for ", "Confirm re-attempt: ")
+        out = out.replace(" Please reply STOP to opt out.", " Reply STOP to opt out.")
+    return out
