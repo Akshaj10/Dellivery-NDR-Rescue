@@ -1,2 +1,17 @@
+# Runtime dependencies are mirrored in requirements.txt (used for local/Docker runs);
+# Vercel's Python builder installs from this [project] table — keep the two in sync.
+[project]
+name = "dellivery-ndr-rescue"
+version = "1.0.0"
+description = "AI-powered WhatsApp-style NDR rescue agent, TMS integration, and ops console"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.9.0",
+    "python-dotenv>=1.0.1",
+]
+
 [tool.vercel]
 entrypoint = "backend.main:app"
