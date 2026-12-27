@@ -1,6 +1,121 @@
+<div align="center">
+
 # Dellivery NDR Rescue
 
+### *Rescue failed COD deliveries on WhatsApp — before they become returns.*
+
 AI-powered WhatsApp-style NDR rescue agent, resilient TMS integration, and ops console for Dellivery's cash-on-delivery (COD) failed-delivery pilot.
+
+<br/>
+
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev)
+[![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com)
+[![SQLite](https://img.shields.io/badge/SQLite-07405E?style=for-the-badge&logo=sqlite&logoColor=white)](https://sqlite.org)
+[![Google Gemini](https://img.shields.io/badge/Google_Gemini-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white)](https://ai.google.dev)
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com)
+
+<br/>
+
+**[Architecture](ARCHITECTURE.md)** · **[Quick Start](#setup--local-run)** · **[Discovery](docs/discovery.md)**
+
+</div>
+
+---
+
+## Architecture
+
+```mermaid
+graph TD
+    UI["Ops Console & Chat Simulator<br/>(Vite + React + Tailwind)"] -->|REST API| FastAPI["FastAPI Backend<br/>(backend/main.py)"]
+
+    subgraph Rescue Engine
+        Poller["TMS Poller + Webhook<br/>(Poll 50/page · /v1/webhooks/tms)"]
+        Agent["NDR Rescue Agent<br/>(Multilingual State Machine)"]
+        Safety["Safety & PII Masker<br/>(Masking · STOP · No-Promise · IST Dates)"]
+        LLM["Gemini LLM<br/>(gemini-3.5-flash-lite + Rule Fallback)"]
+        Client["Resilient TMSClient<br/>(Rate Limit · Backoff · Idempotency)"]
+        Voice["Voice Caller<br/>(Twilio / Mock Fallback)"]
+    end
+
+    TMS[("Dellivery TMS API<br/>(NDR · Pincode · Write-back)")] -->|Ingest NDRs| Poller
+    Poller --> Agent
+    FastAPI --> Agent
+    Agent <--> Safety
+    Safety <-->|PII-Masked Prompts| LLM
+    Agent -->|Pincode Check + Idempotent Write-back| Client
+    Client --> TMS
+    Agent -->|No Reply After 1 Reminder| Voice
+    Agent <--> DB[("SQLite WAL<br/>(Conversations · Timeline · Brands · Voice)")]
+    Client <--> DB
+```
+
+Full design rationale and trade-offs: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Database Schema
+
+```mermaid
+erDiagram
+    conversations ||--o{ messages : contains
+    conversations ||--o{ timeline_events : logs
+    conversations ||--o{ voice_calls : tracks
+
+    conversations {
+        string id PK
+        string awb
+        string brand
+        string status "awaiting_reply / resolved / escalated / opted_out / human_takeover"
+        string stage "collecting / confirming / closed"
+        string resolved_action
+        float estimated_cost_inr
+    }
+
+    messages {
+        string id PK
+        string conversation_id FK
+        string role "assistant / customer / operator"
+        string masked_text
+    }
+
+    timeline_events {
+        string id PK
+        string conversation_id
+        string awb
+        string event_type
+        string summary
+    }
+
+    voice_calls {
+        string id PK
+        string conversation_id
+        string awb
+        string provider "twilio / mock"
+        string status
+    }
+
+    idempotency_log {
+        string idempotency_key PK
+        string awb
+        string action
+        string status "pending / succeeded / failed"
+    }
+
+    opted_out_shipments {
+        string awb PK
+        string phone
+        timestamp opted_out_at
+    }
+
+    brand_configs {
+        string brand PK
+        string tone
+        json allowed_actions_json
+        json languages_json
+    }
+```
 
 ---
 
