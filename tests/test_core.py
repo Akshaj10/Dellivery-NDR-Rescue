@@ -365,3 +365,25 @@ def test_rto_confirmation_and_landmark_dedup():
     )
     assert "near Near" not in msg
     assert "near main road" in msg
+
+
+def test_cron_reminders_endpoint_secret(monkeypatch, tmp_path: Path):
+    from backend import db as db_mod
+    from backend import main as main_mod
+
+    db_file = tmp_path / "cron.db"
+    init_db(db_file)
+    monkeypatch.setattr(main_mod, "agent", NDRRescueAgent(llm=GeminiLLMClient(api_key=""), db_path=db_file))
+    monkeypatch.setattr(db_mod, "settings", type("S", (), {"database_path": db_file})())
+
+    original_secret = main_mod.settings.cron_secret
+    object.__setattr__(main_mod.settings, "cron_secret", "test-cron-secret")
+    try:
+        client = TestClient(main_mod.app)
+        assert client.get("/api/cron/reminders").status_code == 401
+        assert client.get("/api/cron/reminders", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        res = client.get("/api/cron/reminders", headers={"Authorization": "Bearer test-cron-secret"})
+        assert res.status_code == 200
+        assert res.json()["checked"] == 0
+    finally:
+        object.__setattr__(main_mod.settings, "cron_secret", original_secret)

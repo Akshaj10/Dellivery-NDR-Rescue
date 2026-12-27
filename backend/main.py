@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -512,6 +512,15 @@ async def run_poll_job() -> dict[str, Any]:
 @app.post("/api/jobs/reminders")
 async def run_reminders_job(min_age_minutes: int = Query(default=0, ge=0)) -> dict[str, Any]:
     return await _sweep_stale_reminders(min_age_minutes=min_age_minutes)
+
+
+@app.get("/api/cron/reminders")
+async def cron_reminders(request: Request) -> dict[str, Any]:
+    """Vercel Cron target (GET). Protected by CRON_SECRET when configured; Vercel sends it as a Bearer token."""
+    secret = settings.cron_secret
+    if secret and request.headers.get("Authorization") != f"Bearer {secret}":
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return await _sweep_stale_reminders(min_age_minutes=settings.reminder_delay_minutes)
 
 
 @app.put("/api/brands/{brand}")

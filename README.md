@@ -152,6 +152,7 @@ Gated by `ENABLE_EVAL_HOOKS=true`:
 - `GET /api/audit` — Latest 200 `idempotency_log` write-back entries (Idempotency-Key, AWB, action, status, payload); shown in the Ops Console **Audit Trail** tab.
 - `POST /api/jobs/poll` — On-demand TMS poll: creates conversations for open NDRs not already tracked (requires `TMS_API_KEY`).
 - `POST /api/jobs/reminders` — On-demand reminder sweep (`?min_age_minutes=0` default); the background scheduler runs the same sweep automatically (see `ENABLE_REMINDER_SCHEDULER` below).
+- `GET /api/cron/reminders` — Vercel Cron target for the same sweep (Bearer `CRON_SECRET` when configured).
 
 ---
 
@@ -168,7 +169,8 @@ Key variables in [`.env.example`](.env.example):
 - `TMS_BASE_URL`: `https://d2fx6o52qv8n2b.cloudfront.net`
 - `TMS_API_KEY`: Your sandbox tenant bearer token.
 - `ENABLE_EVAL_HOOKS`: `true`
-- `ENABLE_REMINDER_SCHEDULER`: `true` (background loop; set `false` to run reminders only via `POST /api/jobs/reminders`)
+- `ENABLE_REMINDER_SCHEDULER`: `true` (background loop; auto-disabled on Vercel — reminders run via Cron instead, see below)
+- `CRON_SECRET`: Random secret (≥16 chars) protecting the Vercel Cron endpoint `GET /api/cron/reminders` (Vercel sends it as a Bearer token)
 - `REMINDER_DELAY_MINUTES` / `REMINDER_SWEEP_INTERVAL_SECONDS`: Idle threshold before the single reminder (`120`) and scheduler sweep interval (`60`)
 - `PILOT_PACK_DIR`: `1797841775583-dellivery_pack_v1.1`
 - `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER`: Optional; leaves voice calls in `mock` mode when unset.
@@ -193,11 +195,20 @@ docker build -t dellivery-ndr-rescue .
 docker run -p 8000:8000 --env-file .env dellivery-ndr-rescue
 ```
 
+### 5. Vercel Deployment (Serverless)
+The repo is set up for Vercel: [`pyproject.toml`](pyproject.toml) declares the FastAPI entrypoint (`backend.main:app`), [`vercel.json`](vercel.json) builds the Vite frontend into the function bundle, and [`.python-version`](.python-version) pins Python 3.13.
+
+1. Import this repo in Vercel (**New Project**) — framework preset auto-detects FastAPI from `requirements.txt`; no build/output overrides needed (they are codified in `vercel.json`). Or deploy from CLI: `npx vercel deploy --prod`.
+2. Set Environment Variables (Production): `GEMINI_API_KEY`, `GEMINI_MODEL`, `TMS_API_KEY`, `ENABLE_EVAL_HOOKS`, and `CRON_SECRET`. Do **not** set `DATABASE_PATH` — on Vercel it defaults to `/tmp/ndr_rescue.db`.
+3. Post-deploy check: open `/` (Ops Console) and `/api/health`.
+
+> **Serverless caveats:** SQLite on `/tmp` is ephemeral — conversations may reset on cold starts/redeploys (fine for a demo; use Postgres for durable production data). The background reminder scheduler/poller loops are auto-disabled on Vercel; instead a daily Vercel Cron hits `GET /api/cron/reminders` (protected by `CRON_SECRET`). On Pro, change the schedule in `vercel.json` to `0 * * * *` for hourly sweeps (Hobby crons are limited to once/day).
+
 ---
 
 ## Tests & Eval Harness
 ```powershell
-# Unit & integration tests (13/13 passing)
+# Unit & integration tests (14/14 passing)
 pytest -v
 
 # 300-conversation eval harness (writes docs/eval_report.md)
@@ -211,4 +222,4 @@ python eval/run_eval.py --offline
 | Stage | Tool / Model | How Used | Verification |
 | :--- | :--- | :--- | :--- |
 | **Runtime Agent** | Google Gemini (`gemini-3.1-flash-lite` via REST) | Structured intent/slot/address extraction & multilingual reply generation with PII-masked prompts; every turn logged as `llm_decision`/`llm_fallback` timeline events | Guarded by deterministic pre/post-filters (`STOP`, abuse, no-promise, IST date/Sunday, pincode check) |
-| **Development** | Antigravity AI coding assistant | Scaffolded FastAPI backend, resilient TMS client, safety guardrails, Vite/React Ops Console, tests, and docs | Verified via `pytest -v` (13/13 passing), `vite build`, live TMS sandbox API calls, and interactive browser QA |
+| **Development** | Antigravity AI coding assistant | Scaffolded FastAPI backend, resilient TMS client, safety guardrails, Vite/React Ops Console, tests, and docs | Verified via `pytest -v` (14/14 passing), `vite build`, live TMS sandbox API calls, and interactive browser QA |

@@ -28,10 +28,13 @@ class Settings:
     enable_eval_hooks: bool = os.getenv("ENABLE_EVAL_HOOKS", "true").lower() in {"1", "true", "yes"}
 
     pilot_pack_dir: Path = ROOT_DIR / os.getenv("PILOT_PACK_DIR", "1797841775583-dellivery_pack_v1.1")
-    database_path: Path = ROOT_DIR / os.getenv("DATABASE_PATH", "data/ndr_rescue.db")
+    # Vercel Functions have a read-only filesystem except /tmp; default the SQLite DB there when DATABASE_PATH is unset.
+    database_path: Path = ROOT_DIR / os.getenv("DATABASE_PATH", "/tmp/ndr_rescue.db" if os.getenv("VERCEL") else "data/ndr_rescue.db")
     reminder_delay_minutes: int = int(os.getenv("REMINDER_DELAY_MINUTES", "120"))
-    enable_reminder_scheduler: bool = os.getenv("ENABLE_REMINDER_SCHEDULER", "true").lower() in {"1", "true", "yes"}
+    # Background loops cannot sweep reliably inside frozen serverless invocations; on Vercel the sweep runs via Cron (GET /api/cron/reminders) instead.
+    enable_reminder_scheduler: bool = os.getenv("ENABLE_REMINDER_SCHEDULER", "false" if os.getenv("VERCEL") else "true").lower() in {"1", "true", "yes"}
     reminder_sweep_interval_seconds: int = int(os.getenv("REMINDER_SWEEP_INTERVAL_SECONDS", "60"))
+    cron_secret: str = os.getenv("CRON_SECRET", "").strip()
 
 
 settings = Settings()

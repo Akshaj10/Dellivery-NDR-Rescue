@@ -71,7 +71,7 @@ Defined in [backend/db.py](backend/db.py):
 
 5. **SQLite (WAL Mode) + Single-Container SPA Serving (`M5`):**
    - *Decision:* FastAPI serves the built Vite + React + Tailwind bundle (`frontend/dist`) and uses SQLite WAL for persistence.
-   - *Trade-off:* Zero external DB setup for a 5-day pilot and instant single-process deployment; easy to swap to PostgreSQL later if scaling beyond one instance.
+   - *Trade-off:* Zero external DB setup for a 5-day pilot and instant single-process deployment; easy to swap to PostgreSQL later if scaling beyond one instance. On Vercel the same codebase deploys as a single FastAPI function (`pyproject.toml` entrypoint `backend.main:app`, Python 3.13 via `.python-version`, frontend built by `vercel.json` into the bundle) with SQLite defaulting to ephemeral `/tmp/ndr_rescue.db` and the background scheduler replaced by a Vercel Cron hitting `GET /api/cron/reminders`.
 
 6. **Pluggable Outbound Voice Fallback (`Bonus`):**
    - *Decision:* Trigger `VoiceCaller` automatically after 1 unanswered reminder (and via Ops Console button), using Twilio when configured or simulated `mock` mode otherwise.
