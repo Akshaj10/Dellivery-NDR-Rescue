@@ -593,8 +593,9 @@ async def start_sandbox_conversation(req: SandboxNDRRequest) -> dict[str, Any]:
 # --- Serve Vite Frontend SPA ---
 
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
-if FRONTEND_DIST.exists():
-    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+if FRONTEND_DIST.is_dir():
+    if (FRONTEND_DIST / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
 
     @app.get("/{full_path:path}")
     def serve_spa(full_path: str):

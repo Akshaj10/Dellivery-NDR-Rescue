@@ -208,7 +208,7 @@ The repo is set up for Vercel: [`pyproject.toml`](pyproject.toml) declares the F
 
 ## Tests & Eval Harness
 ```powershell
-# Unit & integration tests (14/14 passing)
+# Unit & integration tests (15/15 passing)
 pytest -v
 
 # 300-conversation eval harness (writes docs/eval_report.md)
@@ -222,4 +222,4 @@ python eval/run_eval.py --offline
 | Stage | Tool / Model | How Used | Verification |
 | :--- | :--- | :--- | :--- |
 | **Runtime Agent** | Google Gemini (`gemini-3.1-flash-lite` via REST) | Structured intent/slot/address extraction & multilingual reply generation with PII-masked prompts; every turn logged as `llm_decision`/`llm_fallback` timeline events | Guarded by deterministic pre/post-filters (`STOP`, abuse, no-promise, IST date/Sunday, pincode check) |
-| **Development** | Antigravity AI coding assistant | Scaffolded FastAPI backend, resilient TMS client, safety guardrails, Vite/React Ops Console, tests, and docs | Verified via `pytest -v` (14/14 passing), `vite build`, live TMS sandbox API calls, and interactive browser QA |
+| **Development** | Antigravity AI coding assistant | Scaffolded FastAPI backend, resilient TMS client, safety guardrails, Vite/React Ops Console, tests, and docs | Verified via `pytest -v` (15/15 passing), `vite build`, live TMS sandbox API calls, and interactive browser QA |

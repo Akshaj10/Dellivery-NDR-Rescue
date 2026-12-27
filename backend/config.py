@@ -13,6 +13,15 @@ load_dotenv()
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
 
+def _default_database_path() -> Path:
+    """Resolve SQLite path; on Vercel force /tmp (function filesystem is read-only elsewhere)."""
+    raw = os.getenv("DATABASE_PATH", "").strip()
+    if os.getenv("VERCEL"):
+        candidate = Path(raw) if raw else Path()
+        return candidate if candidate.is_absolute() else Path("/tmp/ndr_rescue.db")
+    return ROOT_DIR / (raw or "data/ndr_rescue.db")
+
+
 @dataclass(frozen=True)
 class Settings:
     llm_provider: str = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
@@ -28,8 +37,8 @@ class Settings:
     enable_eval_hooks: bool = os.getenv("ENABLE_EVAL_HOOKS", "true").lower() in {"1", "true", "yes"}
 
     pilot_pack_dir: Path = ROOT_DIR / os.getenv("PILOT_PACK_DIR", "1797841775583-dellivery_pack_v1.1")
-    # Vercel Functions have a read-only filesystem except /tmp; default the SQLite DB there when DATABASE_PATH is unset.
-    database_path: Path = ROOT_DIR / os.getenv("DATABASE_PATH", "/tmp/ndr_rescue.db" if os.getenv("VERCEL") else "data/ndr_rescue.db")
+    # Vercel Functions have a read-only filesystem except /tmp (see _default_database_path).
+    database_path: Path = _default_database_path()
     reminder_delay_minutes: int = int(os.getenv("REMINDER_DELAY_MINUTES", "120"))
     # Background loops cannot sweep reliably inside frozen serverless invocations; on Vercel the sweep runs via Cron (GET /api/cron/reminders) instead.
     enable_reminder_scheduler: bool = os.getenv("ENABLE_REMINDER_SCHEDULER", "false" if os.getenv("VERCEL") else "true").lower() in {"1", "true", "yes"}

@@ -367,6 +367,15 @@ def test_rto_confirmation_and_landmark_dedup():
     assert "near main road" in msg
 
 
+def test_vercel_database_path_forced_to_tmp(monkeypatch):
+    from backend.config import _default_database_path
+
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("DATABASE_PATH", "data/ndr_rescue.db")
+    resolved = _default_database_path()
+    assert str(resolved).replace("\\", "/").endswith("/tmp/ndr_rescue.db")
+
+
 def test_cron_reminders_endpoint_secret(monkeypatch, tmp_path: Path):
     from backend import db as db_mod
     from backend import main as main_mod
