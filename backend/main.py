@@ -34,6 +34,7 @@ from backend.db import (
     get_conversation,
     get_messages,
     get_timeline,
+    get_voice_calls,
     init_db,
     record_timeline,
     row_to_dict,
@@ -304,6 +305,7 @@ def get_conversation_detail(conversation_id: str) -> dict[str, Any]:
         "conversation": _sanitize_conversation(conv),
         "messages": get_messages(conversation_id),
         "timeline": get_timeline(conv["awb"]),
+        "voice_calls": get_voice_calls(conv["awb"]),
     }
 
 
@@ -312,7 +314,16 @@ def toggle_takeover(conversation_id: str, req: TakeoverRequest) -> dict[str, Any
     conv = get_conversation(conversation_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    new_status = "human_takeover" if req.active else ("resolved" if conv.get("resolved_action") else "awaiting_reply")
+    if req.active:
+        new_status = "human_takeover"
+    elif conv.get("opted_out"):
+        new_status = "opted_out"
+    elif conv.get("resolved_action") == "close_politely":
+        new_status = "escalated"
+    elif conv.get("resolved_action"):
+        new_status = "resolved"
+    else:
+        new_status = "awaiting_reply"
     with db_tx() as conn:
         conn.execute(
             "UPDATE conversations SET human_takeover = ?, status = ?, updated_at = ? WHERE id = ?",
@@ -357,6 +368,43 @@ async def trigger_reminder(conversation_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="Conversation not found")
     replies = await agent.send_reminder_if_needed(conversation_id)
     return get_conversation_detail(conversation_id) | {"replies": replies}
+
+
+@app.post("/api/conversations/{conversation_id}/voice-call")
+async def trigger_voice_call(conversation_id: str) -> dict[str, Any]:
+    try:
+        call = await agent.trigger_voice_call(conversation_id, reason="manual_ops")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return get_conversation_detail(conversation_id) | {"voice_call": call}
+
+
+@app.post("/v1/webhooks/voice")
+def voice_status_webhook(payload: dict[str, Any]) -> dict[str, Any]:
+    call_sid = str(payload.get("call_sid") or payload.get("CallSid") or "").strip()
+    status = str(payload.get("status") or payload.get("CallStatus") or "").strip()
+    outcome = payload.get("outcome")
+    if not call_sid or not status:
+        raise HTTPException(status_code=400, detail="Missing call_sid or status")
+    conn = get_connection()
+    row = conn.execute("SELECT id, conversation_id, awb FROM voice_calls WHERE call_sid = ?", (call_sid,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Voice call not found")
+    with db_tx() as tx:
+        tx.execute(
+            "UPDATE voice_calls SET status = ?, outcome = ?, updated_at = ? WHERE call_sid = ?",
+            (status, str(outcome) if outcome is not None else None, utc_now_iso(), call_sid),
+        )
+    record_timeline(
+        row["awb"],
+        "voice_call_updated",
+        f"Voice call status updated to '{status}'" + (f" (outcome={outcome})" if outcome else ""),
+        conversation_id=row["conversation_id"],
+        payload={"call_sid": call_sid, "status": status, "outcome": outcome},
+    )
+    return {"status": "updated", "call_sid": call_sid}
 
 
 # --- Brand Configs (G2) ---

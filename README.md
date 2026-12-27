@@ -1,43 +1,88 @@
 # Dellivery NDR Rescue
 
-AI-powered WhatsApp-style NDR rescue agent, resilient TMS integration, and ops console for Dellivery's COD failed-delivery pilot.
+AI-powered WhatsApp-style NDR rescue agent, resilient TMS integration, and ops console for Dellivery's cash-on-delivery (COD) failed-delivery pilot.
 
-## Completed (M1–M6 Core)
-- **M1 Discovery Note:** [docs/discovery.md](docs/discovery.md)
-- **M2 Resilient TMS Client:** [backend/tms_client.py](backend/tms_client.py) — per-key sliding-window rate limiter (<30 req/min), exponential backoff retries on `429`/`5xx`, pagination (`next_page`), deterministic `Idempotency-Key` headers + local ledger.
-- **M3 Multilingual Conversation Agent:** [backend/agent.py](backend/agent.py) — reason-specific openers, English / Hinglish (Roman) / Hindi (Devanagari) / Tamil (Tamil script), confirmation step before write-back, live pincode check, single reminder on no-reply, polite close on abuse, off-topic redirect. Uses **Google Gemini** (`GEMINI_API_KEY`) with deterministic rule-based fallback.
-- **M4 Write-Back, Timeline & Eval Hooks:** [backend/main.py](backend/main.py) — full ordered timeline per AWB plus exact automated test hooks gated by `ENABLE_EVAL_HOOKS=true`:
-  - `POST /api/eval/conversations` (`{"awb", "tms_api_key"}`)
-  - `POST /api/eval/conversations/{id}/messages` (`{"text"}`)
-- **M5 Ops Console & WhatsApp Simulator:** `frontend/` (Vite + React + Tailwind) — KPI strip, filterable live NDR list, WhatsApp-style chat view with PII-masked toggle, human takeover/release/reply, shipment timeline.
-- **M6 Safety & Compliance:** [backend/safety.py](backend/safety.py) — PII placeholder masking before LLM prompts & logs, no-refund/no-discount guardrails, immediate `STOP` opt-out suppression, IST date window (today to +3 days, no Sundays).
+---
 
-## Data Source
-Pilot pack files live in `1797841775583-dellivery_pack_v1.1/` (configured via `PILOT_PACK_DIR`).
+## Feature Status
 
-## Quick Start
+| Requirement | Status | Implementation |
+| :--- | :---: | :--- |
+| **M1** Discovery note (max 2 pages) | Done | [docs/discovery.md](docs/discovery.md) |
+| **M2** Resilient TMS client (rate limit, retries, pagination, idempotency) | Done | [backend/tms_client.py](backend/tms_client.py) |
+| **M3** Multilingual conversation agent (`en`, `hinglish`, `hi`, `ta`, confirm, 1 reminder, abuse close) | Done | [backend/agent.py](backend/agent.py) |
+| **M4** Write-back, per-shipment timeline, & `/api/eval/*` hooks | Done | [backend/main.py](backend/main.py), [backend/db.py](backend/db.py) |
+| **M5** Ops Console (filters, chat simulator, human takeover, KPIs) | Done | [frontend/src/App.tsx](frontend/src/App.tsx) |
+| **M6** Safety (PII masking in prompts/logs, no-promise guardrail, `STOP` opt-out) | Done | [backend/safety.py](backend/safety.py) |
+| **G1** 300-conversation eval harness & ₹ cost per rescued shipment | Done | [eval/run_eval.py](eval/run_eval.py), [docs/eval_report.md](docs/eval_report.md) |
+| **G2** Per-brand config (tone, allowed actions, languages) | Done | [backend/brand_config.py](backend/brand_config.py), Ops Console **Brand Config** tab |
+| **Bonus 1** Pincode serviceability check (`GET /v1/pincodes/{pincode}`) | Done | [backend/agent.py](backend/agent.py), [backend/tms_client.py](backend/tms_client.py) |
+| **Bonus 2** Native Hindi (Devanagari) & Tamil script replies | Done | [backend/safety.py](backend/safety.py), [backend/agent.py](backend/agent.py) |
+| **Bonus 3** Outbound voice call fallback for no-reply | Done | [backend/voice.py](backend/voice.py) (Twilio or simulated `mock` mode) |
 
-### 1. Backend
+---
+
+## Required Automated Eval Endpoints
+
+Gated by `ENABLE_EVAL_HOOKS=true`:
+- `POST /api/eval/conversations` — Body: `{"awb": "...", "tms_api_key": "..."}` → Returns: `{"conversation_id": "...", "messages": [{"text": "..."}]}`
+- `POST /api/eval/conversations/{id}/messages` — Body: `{"text": "..."}` → Returns: `{"messages": [{"text": "..."}]}`
+- Health check: `GET /api/health`
+
+---
+
+## Setup & Local Run
+
+### 1. Environment Configuration (`.env.example`)
+Copy `.env.example` to `.env` and fill in your keys:
+```powershell
+copy .env.example .env
+```
+Key variables in [`.env.example`](.env.example):
+- `GEMINI_API_KEY`: Google AI Studio key (optional; falls back cleanly to deterministic rule-based extraction if unset).
+- `GEMINI_MODEL`: Defaults to `gemini-3.5-flash-lite`.
+- `TMS_BASE_URL`: `https://d2fx6o52qv8n2b.cloudfront.net`
+- `TMS_API_KEY`: Your sandbox tenant bearer token.
+- `ENABLE_EVAL_HOOKS`: `true`
+- `PILOT_PACK_DIR`: `1797841775583-dellivery_pack_v1.1`
+- `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` / `TWILIO_FROM_NUMBER`: Optional; leaves voice calls in `mock` mode when unset.
+
+### 2. Test Logins / Sandbox Key Creation
+No user login is required for the Ops Console. To generate a fresh TMS sandbox tenant key:
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants" -ContentType "application/json" -Body '{"name":"dellivery-pilot"}'
+```
+
+### 3. Install & Run
 ```powershell
 pip install -r requirements.txt
-copy .env.example .env
-# Add GEMINI_API_KEY (optional for local rule-based smoke tests) and TMS_API_KEY
-uvicorn backend.main:app --reload --port 8000
+cd frontend ; npm install ; npm run build ; cd ..
+uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+Open **http://127.0.0.1:8000** (incognito-ready, no auth cookie required) and click **Load Pilot NDRs**.
+
+### 4. Docker Deployment (for Public Live Link)
+```powershell
+docker build -t dellivery-ndr-rescue .
+docker run -p 8000:8000 --env-file .env dellivery-ndr-rescue
 ```
 
-### 2. Frontend
-```powershell
-cd frontend
-npm install
-npm run build   # built SPA is served directly by FastAPI on http://localhost:8000
-# or for live dev with proxy:
-npm run dev     # http://localhost:5173
-```
+---
 
-### 3. Run Tests
+## Tests & Eval Harness
 ```powershell
+# Unit & integration tests (9/9 passing)
 pytest -v
+
+# 300-conversation eval harness (writes docs/eval_report.md)
+python eval/run_eval.py --offline
 ```
-Verification
-vite build: succeeded (dist/index.html, dist/assets/index-Cp-AGiPk.css, dist/assets/index-BHtYX9yk.js).
-pytest -v on test_core.py: 7 passed (PII masking round-trip, safety guardrails, Sunday/date window, TMS pagination + 500 retry + idempotency, Hinglish reattempt & STOP opt-out, unserviceable pincode rejection, and /api/health).
+
+---
+
+## AI Usage Log
+
+| Stage | Tool / Model | How Used | Verification |
+| :--- | :--- | :--- | :--- |
+| **Runtime Agent** | Google Gemini (`gemini-3.5-flash-lite` via REST) | Structured intent/slot/address extraction & multilingual reply generation with PII-masked prompts | Guarded by deterministic pre/post-filters (`STOP`, abuse, no-promise, IST date/Sunday, pincode check) |
+| **Development** | Antigravity AI coding assistant | Scaffolded FastAPI backend, resilient TMS client, safety guardrails, Vite/React Ops Console, tests, and docs | Verified via `pytest -v` (9/9 passing), `vite build`, live TMS sandbox API calls, and interactive browser QA |

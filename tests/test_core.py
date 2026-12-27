@@ -220,3 +220,61 @@ async def test_brand_config_blocks_disallowed_action(tmp_path: Path):
     reply = await agent.handle_customer_message(conv["id"], "I want to pay online prepaid", tms_client=client)
     assert "not enabled" in reply[0]["text"].lower() or "isn't enabled" in reply[0]["text"].lower()
     assert not any(w[0] == "payment-mode" for w in state["applied_writes"])
+
+
+@pytest.mark.asyncio
+async def test_voice_call_fallback_and_opt_out_block(tmp_path: Path):
+    from backend.db import get_voice_calls
+    from backend.voice import VoiceCaller
+
+    db_file = tmp_path / "voice.db"
+    init_db(db_file)
+    state = {"calls": [], "idempotency_keys": set(), "applied_writes": [], "reattempt_hits": 0}
+    client = TMSClient(api_key="k", base_url="http://mock", transport=_make_mock_tms_transport(state), db_path=db_file)
+    agent = NDRRescueAgent(
+        llm=GeminiLLMClient(api_key=""),
+        db_path=db_file,
+        voice_caller=VoiceCaller(account_sid="", auth_token="", from_number=""),
+    )
+
+    conv, _ = await agent.start_conversation(
+        awb="DLV-VC-1",
+        ndr_payload={
+            "awb": "DLV-VC-1",
+            "brand": "boAt",
+            "reason_code": "CUSTOMER_NOT_REACHABLE",
+            "customer": {"name": "Rohan", "phone": "9811122233", "preferred_language": "hi"},
+        },
+        tms_client=client,
+    )
+    # 1st call sends reminder
+    r1 = await agent.send_reminder_if_needed(conv["id"])
+    assert len(r1) == 1
+    assert len(get_voice_calls("DLV-VC-1", db_path=db_file)) == 0
+
+    # 2nd call triggers outbound voice call fallback + escalates
+    r2 = await agent.send_reminder_if_needed(conv["id"])
+    assert r2 == []
+    calls = get_voice_calls("DLV-VC-1", db_path=db_file)
+    assert len(calls) == 1
+    assert calls[0]["provider"] == "mock"
+    assert calls[0]["language"] == "hi"
+    events = [e["event_type"] for e in get_timeline("DLV-VC-1", db_path=db_file)]
+    assert "voice_call_initiated" in events
+    assert "escalated_to_ops" in events
+
+    # Opted-out customer must NEVER receive a voice call
+    conv2, _ = await agent.start_conversation(
+        awb="DLV-VC-OPT",
+        ndr_payload={
+            "awb": "DLV-VC-OPT",
+            "brand": "boAt",
+            "reason_code": "CUSTOMER_NOT_REACHABLE",
+            "customer": {"name": "Priya", "phone": "9822233344", "preferred_language": "en"},
+        },
+        tms_client=client,
+    )
+    await agent.handle_customer_message(conv2["id"], "STOP", tms_client=client)
+    with pytest.raises(PermissionError):
+        await agent.trigger_voice_call(conv2["id"])
+    assert len(get_voice_calls("DLV-VC-OPT", db_path=db_file)) == 0

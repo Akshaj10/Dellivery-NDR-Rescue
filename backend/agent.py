@@ -19,9 +19,11 @@ from backend.db import (
     mark_opted_out,
     new_id,
     record_timeline,
+    record_voice_call,
     utc_now_iso,
 )
 from backend.llm import GeminiLLMClient, get_llm_client
+from backend.voice import VoiceCaller
 from backend.safety import (
     PIIMaskContext,
     contains_forbidden_promise,
@@ -434,9 +436,10 @@ def _check_serviceable(resp: dict[str, Any]) -> bool:
 
 
 class NDRRescueAgent:
-    def __init__(self, llm: GeminiLLMClient | None = None, db_path: Path | None = None):
+    def __init__(self, llm: GeminiLLMClient | None = None, db_path: Path | None = None, voice_caller: VoiceCaller | None = None):
         self.llm = llm or get_llm_client()
         self.db_path = db_path
+        self.voice_caller = voice_caller or VoiceCaller()
 
     async def start_conversation(
         self,
@@ -768,10 +771,11 @@ class NDRRescueAgent:
         if conv.get("opted_out") or conv.get("human_takeover") or conv.get("status") != "awaiting_reply":
             return []
         if conv.get("reminder_sent"):
-            # Escalate to ops after 1 reminder already sent
+            # Bonus: trigger outbound voice call fallback before handing to ops desk
+            await self.trigger_voice_call(conversation_id, reason="no_reply_after_reminder")
             with db_tx(self.db_path) as conn:
                 conn.execute("UPDATE conversations SET status = 'escalated', updated_at = ? WHERE id = ?", (utc_now_iso(), conversation_id))
-            record_timeline(conv["awb"], "escalated_to_ops", "No reply after 1 reminder; handed to ops desk", conversation_id=conversation_id, db_path=self.db_path)
+            record_timeline(conv["awb"], "escalated_to_ops", "No reply after 1 reminder; outbound voice call triggered and handed to ops desk", conversation_id=conversation_id, db_path=self.db_path)
             return []
 
         lang = conv.get("detected_language") or conv.get("preferred_language") or "en"
@@ -782,6 +786,42 @@ class NDRRescueAgent:
             conn.execute("UPDATE conversations SET reminder_sent = 1, updated_at = ? WHERE id = ?", (utc_now_iso(), conversation_id))
         record_timeline(conv["awb"], "reminder_sent", "Sent single follow-up reminder", conversation_id=conversation_id, db_path=self.db_path)
         return [{"text": text}]
+
+    async def trigger_voice_call(self, conversation_id: str, *, reason: str = "manual_ops") -> dict[str, Any]:
+        """Place an outbound voice call fallback (mock or Twilio) and log it on the timeline."""
+        conv = get_conversation(conversation_id, db_path=self.db_path)
+        if not conv:
+            raise KeyError(f"Conversation '{conversation_id}' not found")
+        if conv.get("opted_out") or is_opted_out(conv["awb"], conv.get("customer_phone"), db_path=self.db_path):
+            raise PermissionError("Customer has opted out (STOP). Outbound voice calls are blocked.")
+
+        lang = conv.get("detected_language") or conv.get("preferred_language") or "en"
+        result = await self.voice_caller.place_call(
+            to_phone=conv.get("customer_phone") or "",
+            name=conv.get("customer_name") or "Customer",
+            brand=conv.get("brand") or "Dellivery",
+            awb=conv["awb"],
+            language=lang,
+        )
+        saved = record_voice_call(
+            conversation_id=conversation_id,
+            awb=conv["awb"],
+            provider=result.provider,
+            call_sid=result.call_sid,
+            language=result.language,
+            status=result.status,
+            script=result.script,
+            db_path=self.db_path,
+        )
+        record_timeline(
+            conv["awb"],
+            "voice_call_initiated",
+            f"Outbound voice call {result.status} ({result.provider}, {result.language}, reason={reason})",
+            conversation_id=conversation_id,
+            payload={"call_sid": result.call_sid, "provider": result.provider, "status": result.status, "reason": reason},
+            db_path=self.db_path,
+        )
+        return saved
 
     async def _understand_turn(
         self,

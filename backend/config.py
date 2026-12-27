@@ -17,7 +17,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 class Settings:
     llm_provider: str = os.getenv("LLM_PROVIDER", "gemini").strip().lower()
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
     tms_base_url: str = os.getenv("TMS_BASE_URL", "https://d2fx6o52qv8n2b.cloudfront.net").rstrip("/")
     tms_api_key: str = os.getenv("TMS_API_KEY", "").strip()

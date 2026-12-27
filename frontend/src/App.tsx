@@ -6,6 +6,7 @@ import {
   Headphones,
   MessageSquare,
   Package,
+  PhoneCall,
   RefreshCw,
   Search,
   Send,
@@ -78,6 +79,17 @@ interface TimelineEvent {
   created_at: string
 }
 
+interface VoiceCall {
+  id: string
+  provider: string
+  call_sid: string
+  language: string
+  status: string
+  script: string
+  outcome: string | null
+  created_at: string
+}
+
 const STATUS_STYLES: Record<string, string> = {
   awaiting_reply: 'bg-amber-100 text-amber-800 border-amber-200',
   resolved: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -103,6 +115,7 @@ export default function App() {
     conversation: Conversation
     messages: Message[]
     timeline: TimelineEvent[]
+    voice_calls?: VoiceCall[]
   } | null>(null)
 
   const [statusFilter, setStatusFilter] = useState('all')
@@ -271,6 +284,17 @@ export default function App() {
     setBusy(true)
     try {
       await fetch(`/api/conversations/${detail.conversation.id}/reminder`, { method: 'POST' })
+      await Promise.all([loadDetail(detail.conversation.id), loadList()])
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleVoiceCall = async () => {
+    if (!detail) return
+    setBusy(true)
+    try {
+      await fetch(`/api/conversations/${detail.conversation.id}/voice-call`, { method: 'POST' })
       await Promise.all([loadDetail(detail.conversation.id), loadList()])
     } finally {
       setBusy(false)
@@ -556,6 +580,14 @@ export default function App() {
                     Reminder
                   </button>
                   <button
+                    onClick={handleVoiceCall}
+                    disabled={busy || detail.conversation.opted_out === 1}
+                    className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded border border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <PhoneCall className="w-3 h-3" />
+                    Voice Call
+                  </button>
+                  <button
                     onClick={handleTakeoverToggle}
                     disabled={busy}
                     className={`inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded cursor-pointer ${
@@ -685,6 +717,28 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {detail.voice_calls && detail.voice_calls.length > 0 && (
+                <div>
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Outbound Voice Calls</h2>
+                  <div className="space-y-2">
+                    {detail.voice_calls.map((vc) => (
+                      <div key={vc.id} className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-amber-900">{vc.call_sid}</span>
+                          <span className="text-[10px] uppercase font-medium px-1.5 py-0.5 rounded bg-white border border-amber-200 text-amber-800">
+                            {vc.status}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-amber-800">
+                          {vc.provider} · {vc.language.toUpperCase()} · {fmtTime(vc.created_at)}
+                        </div>
+                        <p className="text-[11px] text-slate-700 leading-snug">{vc.script}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div>
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Shipment Timeline</h2>

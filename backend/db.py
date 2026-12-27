@@ -142,6 +142,22 @@ def init_db(db_path: Path | None = None) -> None:
                 languages_json TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS voice_calls (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                awb TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                call_sid TEXT NOT NULL,
+                language TEXT NOT NULL,
+                status TEXT NOT NULL,
+                script TEXT NOT NULL,
+                outcome TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_voice_calls_awb ON voice_calls(awb, created_at);
             """
         )
 
@@ -285,3 +301,50 @@ def mark_opted_out(awb: str, phone: str | None = None, db_path: Path | None = No
             "UPDATE conversations SET opted_out = 1, status = 'opted_out', stage = 'closed', updated_at = ? WHERE awb = ?",
             (now, awb),
         )
+
+
+def record_voice_call(
+    *,
+    conversation_id: str,
+    awb: str,
+    provider: str,
+    call_sid: str,
+    language: str,
+    status: str,
+    script: str,
+    outcome: str | None = None,
+    db_path: Path | None = None,
+) -> dict[str, Any]:
+    call_id = new_id("vc_")
+    now = utc_now_iso()
+    with db_tx(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO voice_calls
+                (id, conversation_id, awb, provider, call_sid, language, status, script, outcome, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (call_id, conversation_id, awb, provider, call_sid, language, status, script, outcome, now, now),
+        )
+    return {
+        "id": call_id,
+        "conversation_id": conversation_id,
+        "awb": awb,
+        "provider": provider,
+        "call_sid": call_sid,
+        "language": language,
+        "status": status,
+        "script": script,
+        "outcome": outcome,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def get_voice_calls(awb: str, db_path: Path | None = None) -> list[dict[str, Any]]:
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        "SELECT * FROM voice_calls WHERE awb = ? ORDER BY created_at DESC, rowid DESC",
+        (awb,),
+    ).fetchall()
+    return [row_to_dict(r) for r in rows if r is not None]
